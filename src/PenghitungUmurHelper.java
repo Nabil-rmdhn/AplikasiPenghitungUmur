@@ -4,16 +4,17 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.time.LocalDate;
 import javax.swing.JTextArea;
+import org.json.JSONObject;
 
 public class PenghitungUmurHelper {
 
-    // 🔹 Hitung umur detail (tahun, bulan, hari)
+    // 🔹 Hitung umur detail
     public String hitungUmurDetail(LocalDate lahir, LocalDate sekarang) {
         var period = java.time.Period.between(lahir, sekarang);
         return period.getYears() + " tahun, " + period.getMonths() + " bulan, " + period.getDays() + " hari";
     }
 
-    // 🔹 Hitung tanggal ulang tahun berikutnya
+    // 🔹 Hitung hari ulang tahun berikutnya
     public LocalDate hariUlangTahunBerikutnya(LocalDate lahir, LocalDate sekarang) {
         LocalDate ulangTahunBerikutnya = lahir.withYear(sekarang.getYear());
         if (!ulangTahunBerikutnya.isAfter(sekarang)) {
@@ -22,7 +23,7 @@ public class PenghitungUmurHelper {
         return ulangTahunBerikutnya;
     }
 
-    // 🔹 Ubah nama hari ke Bahasa Indonesia
+    // 🔹 Terjemahkan nama hari ke Bahasa Indonesia
     public String getDayOfWeekInIndonesian(LocalDate date) {
         switch (date.getDayOfWeek()) {
             case MONDAY: return "Senin";
@@ -36,14 +37,13 @@ public class PenghitungUmurHelper {
         }
     }
 
-    // 🔹 Ambil peristiwa penting dari Wikipedia API secara asinkron
+    // 🔹 Ambil daftar peristiwa penting dari internet
     public String getPeristiwaBarisPerBaris(LocalDate tanggal, JTextArea area, java.util.function.Supplier<Boolean> stopFetching) {
         StringBuilder hasil = new StringBuilder();
-        try {
-            // API Wikipedia yang masih aktif (format JSON)
-            String urlString = "https://en.wikipedia.org/api/rest_v1/feed/onthisday/events/"
-                    + tanggal.getMonthValue() + "/" + tanggal.getDayOfMonth();
 
+        try {
+            // Format tanggal MM/dd untuk API
+            String urlString = "https://history.muffinlabs.com/date/" + tanggal.getMonthValue() + "/" + tanggal.getDayOfMonth();
             URL url = new URL(urlString);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
@@ -55,47 +55,74 @@ public class PenghitungUmurHelper {
             String line;
 
             while ((line = reader.readLine()) != null) {
-                if (stopFetching.get()) return ""; // hentikan jika user ganti tanggal
+                if (stopFetching.get()) return "";
                 response.append(line);
             }
             reader.close();
 
-            // Ambil teks dari JSON (tanpa library tambahan)
             String data = response.toString();
+
+            // Pisahkan bagian teks dari JSON
             String[] parts = data.split("\"text\":\"");
-            int batas = Math.min(parts.length, 8); // ambil maksimal 7 peristiwa
-
-            for (int i = 1; i < batas; i++) {
+            for (int i = 1; i < Math.min(parts.length, 8); i++) {
                 if (stopFetching.get()) return "";
-                String peristiwa = parts[i].split("\",\"")[0]
-                        .replace("\\u2013", "–")
-                        .replace("\\u2014", "—")
-                        .replace("\\u2019", "'")
-                        .replace("\\\"", "\"");
 
-                hasil.append("• ").append(peristiwa).append("\n");
+                // Ambil teks peristiwa
+                String peristiwa = parts[i].split("\",\"")[0];
 
-                javax.swing.SwingUtilities.invokeLater(() ->
-                    area.append("• " + peristiwa + "\n")
-                );
+                // 🔹 Terjemahkan ke Bahasa Indonesia
+                String peristiwaIndo = translateToIndonesian(peristiwa);
 
-                Thread.sleep(300); // biar muncul perlahan
-            }
+                hasil.append("• ").append(peristiwaIndo).append("\n");
 
-            if (batas <= 1) {
-                hasil.append("Tidak ada peristiwa yang ditemukan untuk tanggal ini.\n");
-                javax.swing.SwingUtilities.invokeLater(() ->
-                    area.append("Tidak ada peristiwa yang ditemukan.\n")
-                );
+                // Tampilkan secara bertahap di TextArea
+                javax.swing.SwingUtilities.invokeLater(() -> {
+                    area.append("• " + peristiwaIndo + "\n");
+                });
+
+                Thread.sleep(300); // jeda agar muncul satu per satu
             }
 
         } catch (Exception e) {
             hasil.append("Gagal mengambil data peristiwa: ").append(e.getMessage()).append("\n");
-            javax.swing.SwingUtilities.invokeLater(() ->
-                area.append("Gagal mengambil data peristiwa.\n")
-            );
         }
 
         return hasil.toString();
+    }
+
+    // 🔹 Menerjemahkan teks peristiwa ke Bahasa Indonesia menggunakan API Lingva.ml
+    private String translateToIndonesian(String text) {
+        try {
+            // Gunakan API Lingva.ml (open-source Google Translate)
+            String urlString = "https://lingva.ml/api/v1/en/id/" + text.replace(" ", "%20");
+            URL url = new URL(urlString);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+
+            int responseCode = conn.getResponseCode();
+            if (responseCode != 200) {
+                throw new Exception("HTTP response code: " + responseCode);
+            }
+
+            BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream(), "utf-8"));
+            StringBuilder content = new StringBuilder();
+            String inputLine;
+
+            while ((inputLine = in.readLine()) != null) {
+                content.append(inputLine);
+            }
+
+            in.close();
+            conn.disconnect();
+
+            JSONObject json = new JSONObject(content.toString());
+            return json.getString("translation");
+
+        } catch (Exception e) {
+            return text + " (Gagal diterjemahkan)";
+        }
     }
 }
